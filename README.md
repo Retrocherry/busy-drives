@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/icon.webp" width="128" alt="">
+  <img src="docs/images/icon-taped.webp" width="128" alt="">
 </p>
 
 <h1 align="center">Busy Drives</h1>
