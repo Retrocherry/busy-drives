@@ -21,9 +21,12 @@ for job in $jobs; do wait $job; done
 lipo -create "$work"/BusyDrives-{arm64,x86_64} -output "$app/Contents/MacOS/BusyDrives"
 
 "$work/make_icon" "$work/icon.png"
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$work/icon.png" --out "$work/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s*2)) $((s*2)) "$work/icon.png" --out "$work/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+# No 16 or 32 pixel versions: recent macOS puts a gray plate behind those, but shrinks larger ones cleanly.
+icon() { sips -z $1 $1 "$work/icon.png" --out "$work/AppIcon.iconset/$2" >/dev/null; } # <pixels> <file name>
+icon 64 icon_32x32@2x.png
+for s in 128 256 512; do
+  icon $s "icon_${s}x${s}.png"
+  icon $((s*2)) "icon_${s}x${s}@2x.png"
 done
 iconutil -c icns "$work/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 cp Info.plist "$app/Contents/Info.plist"
