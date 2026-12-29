@@ -95,18 +95,30 @@
         <p>Quit asks the app to close normally, so you can still save your work. Force Quit only appears if that didn't do it, and it warns you first.</p>
       </section>
       <section>
+        <h2>It ejects everything at once</h2>
+        <p>Eject All is in the window and the menu bar, and you can turn on a keyboard shortcut for it. Choose drives that should stay connected, such as a Time Machine disk.</p>
+      </section>
+      <section>
+        <h2>It waits for a copy to finish</h2>
+        <p>Eject When Finished ejects a busy drive once nothing has used it for 15 seconds, then tells you. Busy Drives can also eject your drives before your Mac sleeps.</p>
+      </section>
+      <section>
+        <h2>It spots shared drives</h2>
+        <p>Each drive says whether it's shared on your network. If sharing is in the way, one button stops it and ejects the drive.</p>
+      </section>
+      <section>
         <h2>Install</h2>
         <ol>
           <li><a href="https://github.com/Retrocherry/busy-drives/releases/latest/download/Busy-Drives.zip">Download the zip</a> and open it.</li>
           <li>Drag <strong>Busy Drives</strong> into <strong>Applications</strong> and open it.</li>
-          <li>To have it always watching, click its menu bar icon and choose <strong>Start at Login</strong>.</li>
+          <li>To have it always watching, click its menu bar icon, choose <strong>Preferences</strong> and turn on <strong>Start at Login</strong>.</li>
         </ol>
       </section>
       <section>
         <h2>Good to know</h2>
         <dl>
           <dt>It may ask for your password</dt>
-          <dd>Only when you choose Check macOS Services, because macOS hides what Spotlight and Time Machine have open. macOS asks for it, and the app never sees it.</dd>
+          <dd>Only when you choose Check macOS Services, because macOS hides what Spotlight and Time Machine have open, or when you stop sharing a drive. macOS asks for it, and the app never sees it.</dd>
           <dt>Nothing leaves your Mac</dt>
           <dd>There is no account and no tracking, and the app never uses the internet. You can <a href="https://github.com/Retrocherry/busy-drives">read the code</a>.</dd>
         </dl>

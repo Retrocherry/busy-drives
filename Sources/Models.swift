@@ -8,8 +8,22 @@ struct Drive: Identifiable, Hashable, Sendable {
     let device: UInt64
     /// The whole physical disk this volume lives on, e.g. "disk6".
     let physicalDisk: String?
+    /// The volume's own device, e.g. "disk7s1".
+    let volumeDevice: String?
+    let uuid: String?
     let totalBytes: Int64
     let freeBytes: Int64
+
+    /// Recognizes the drive when it is plugged in again.
+    var key: String { uuid ?? "name:\(name)" }
+}
+
+/// A folder this Mac shares with other computers through File Sharing.
+struct NetworkShare: Hashable, Sendable {
+    /// macOS's own name for the share, which is what turning it off needs.
+    let record: String
+    let path: String
+    let allowsGuests: Bool
 }
 
 struct OpenFile: Hashable, Sendable {
@@ -35,6 +49,7 @@ struct Blocker: Identifiable, Sendable {
         case shell        // A terminal window sitting in a folder on the drive
         case tool         // A command-line or background program
         case system       // Part of macOS, or owned by another user
+        case fileSharing  // Another computer has something open over the network
     }
     let id: String
     let kind: Kind

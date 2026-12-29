@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -7,18 +6,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let store = DriveStore()
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
+    private var preferencesWindow: NSWindow?
+    private lazy var preferences = Preferences(store: store) { [weak self] in self?.ejectAll() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "externaldrive.badge.questionmark",
-                                           accessibilityDescription: "Busy Drives")
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        showInMenuBar(nil)
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
         installMainMenu()
 
         store.onEjectFailedElsewhere = { [weak self] in self?.showWindow() }
+        store.onEjectedAfterWait = { [weak self] in self?.showWindow(takingFocus: false) }
         store.start()
+        _ = preferences // Turns on what was on last time.
 
         let event = NSAppleEventManager.shared().currentAppleEvent
         let openedAtLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -32,7 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     // MARK: Window
 
-    @objc func showWindow() {
+    @objc private func openWindow() { showWindow() }
+
+    func showWindow(takingFocus: Bool = true) {
         if window == nil {
             let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -51,16 +55,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         // A Dock icon only while the window is open; otherwise just the menu bar.
         NSApp.setActivationPolicy(.regular)
-        window?.makeKeyAndOrderFront(nil)
+        if takingFocus {
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            window?.orderFrontRegardless() // Visible, but typing stays in the app in use.
+        }
+    }
+
+    @objc private func openPreferences() {
+        if preferencesWindow == nil {
+            let created = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            created.title = "Preferences"
+            created.isReleasedWhenClosed = false
+            created.delegate = self
+            preferencesWindow = created
+        }
+        if preferencesWindow?.contentViewController == nil {
+            preferencesWindow!.contentViewController = NSHostingController(rootView: PreferencesView(store: store, preferences: preferences))
+            preferencesWindow!.center()
+        }
+        NSApp.setActivationPolicy(.regular)
+        preferencesWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func windowWillClose(_ notification: Notification) {
-        window?.contentViewController = nil // Stops the repeating scan.
-        NSApp.setActivationPolicy(.accessory)
+        guard let closing = notification.object as? NSWindow else { return }
+        closing.contentViewController = nil // Stops the repeating scan.
+        if closing === window { store.clearEjectedMessage() }
+        let other = closing === window ? preferencesWindow : window
+        if other?.contentViewController == nil { NSApp.setActivationPolicy(.accessory) }
     }
 
     // MARK: Menu bar
+
+    /// Shows the usual icon, or a short message beside a different one.
+    private func showInMenuBar(_ message: String?, symbol: String = "externaldrive.badge.questionmark") {
+        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Busy Drives")
+        statusItem.button?.title = message ?? ""
+        statusItem.button?.imagePosition = message == nil ? .imageOnly : .imageLeading
+    }
+
+    @objc private func ejectAll() {
+        guard store.ejecting.isEmpty else { return }
+        Task {
+            await store.refresh()
+            guard store.ejecting.isEmpty else { return } // The shortcut was pressed twice.
+            let leaving = store.drivesForEjectAll
+            let staysBehind = leaving.count < store.drives.count
+            if leaving.isEmpty { return await flash(staysBehind ? "Drives left connected" : "No drives", symbol: "externaldrive") }
+            showInMenuBar("Ejecting…", symbol: "eject")
+            guard await store.eject(leaving) else {
+                showInMenuBar(nil)
+                return showWindow() // On the first drive that wouldn't leave.
+            }
+            // Never "safe to unplug" while a drive is still connected.
+            await flash(staysBehind ? "\(leaving.count) ejected" : "Safe to unplug", symbol: "checkmark.circle")
+        }
+    }
+
+    private func flash(_ message: String, symbol: String) async {
+        showInMenuBar(message, symbol: symbol)
+        try? await Task.sleep(for: .seconds(6))
+        showInMenuBar(nil)
+    }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         fill(menu)
@@ -82,13 +141,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let icon = NSWorkspace.shared.icon(forFile: drive.path)
             icon.size = NSSize(width: 24, height: 24)
             item.image = icon
-            if #available(macOS 14.4, *) { item.subtitle = Wording.status(store.blockers(on: drive)) }
+            if #available(macOS 14.4, *) { item.subtitle = Wording.status(of: drive, in: store) }
             menu.addItem(item)
         }
+        if store.drives.count > 1 {
+            menu.addItem(.separator())
+            let item = add(to: menu, "Eject All", #selector(ejectAll))
+            item.image = NSImage(systemSymbolName: "eject.fill", accessibilityDescription: nil)
+            if preferences.usesHotKey {
+                item.keyEquivalent = "e"
+                item.keyEquivalentModifierMask = [.control, .option, .command]
+            }
+            if !store.ejecting.isEmpty || store.drivesForEjectAll.isEmpty { item.action = nil } // Dims it.
+        }
         menu.addItem(.separator())
-        add(to: menu, "Open Busy Drives", #selector(showWindow))
-        add(to: menu, "Open When an Eject Fails", #selector(toggleAutoOpen)).state = DriveStore.opensOnFailedEject ? .on : .off
-        add(to: menu, "Start at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
+        add(to: menu, "Open Busy Drives", #selector(openWindow))
+        add(to: menu, "Preferences…", #selector(openPreferences)).keyEquivalent = ","
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Busy Drives", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
@@ -106,25 +174,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         showWindow()
     }
 
-    @objc private func toggleAutoOpen() { DriveStore.opensOnFailedEject.toggle() }
-
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            NSApp.activate(ignoringOtherApps: true)
-            NSAlert(error: error).runModal()
-        }
-    }
-
     private func installMainMenu() {
         let main = NSMenu()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Busy Drives", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        add(to: appMenu, "Preferences…", #selector(openPreferences)).keyEquivalent = ","
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Busy Drives", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Busy Drives", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -140,10 +195,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 /// `BusyDrives --scan` prints what the app would show, without opening it.
 func printScan() {
     let drives = Scanner.drives()
-    let uses = Scanner.openFiles(on: drives)
+    let uses = Scanner.openFiles(on: drives), shares = Scanner.shares(on: drives)
     for drive in drives {
         let blockers = BlockerBuilder.blockers(from: uses[drive.path] ?? [])
-        print("\(drive.name) [\(drive.physicalDisk ?? "?")]: \(Wording.status(blockers))")
+        print("\(drive.name) [\(drive.physicalDisk ?? "?")]: \(Wording.status(blockers, isShared: shares[drive.path] != nil))")
+        for share in shares[drive.path] ?? [] {
+            print("  - shared: \(share.path)\(share.allowsGuests ? " (guests allowed)" : "")")
+        }
         for blocker in blockers {
             print("  - \(blocker.name) (\(blocker.kind), pid \(blocker.mainPID)): \(Wording.fileCount(blocker))")
             for file in blocker.files.prefix(5) { print("      \(file.path) [\(file.kind)]") }

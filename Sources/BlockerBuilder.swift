@@ -23,7 +23,7 @@ enum BlockerBuilder {
         case "bird", "cloudd", "fileproviderd":
             ("iCloud Drive", "iCloud is syncing something on this drive. Wait for it to finish.")
         case "smbd":
-            ("File Sharing", "Another computer is connected to this drive. Disconnect it, or turn off File Sharing in System Settings.")
+            ("File Sharing", "Another computer is using this drive over your network. Disconnect it there, or turn off File Sharing on this Mac.")
         case let name where name.hasPrefix("fsck"):
             ("Disk check", "macOS is checking this drive for errors. Let it finish before you unplug.")
         case "dynamiclinkmanager", "dynamiclinkmediaserver":
@@ -62,7 +62,7 @@ enum BlockerBuilder {
         let service = knownService(command)
 
         if use.user != NSUserName() {
-            return Blocker(id: "system:\(service?.name ?? command)", kind: .system, name: service?.name ?? command,
+            return Blocker(id: "system:\(service?.name ?? command)", kind: command == "smbd" ? .fileSharing : .system, name: service?.name ?? command,
                            explanation: service?.explanation
                                ?? "A background process run by “\(use.user)”. It may let go if you wait a moment and try again.",
                            iconPath: nil, mainPID: use.pid, mainExecutable: use.executable, processes: [use])

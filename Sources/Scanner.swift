@@ -7,7 +7,7 @@ enum Scanner {
 
     static func drives() -> [Drive] {
         let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsLocalKey, .volumeIsInternalKey, .volumeIsEjectableKey,
-                                      .volumeIsRemovableKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey]
+                                      .volumeIsRemovableKey, .volumeUUIDStringKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey]
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys,
                                                          options: [.skipHiddenVolumes]) ?? []
         return urls.compactMap { url -> Drive? in
@@ -18,10 +18,13 @@ enum Scanner {
                 || values.volumeIsRemovable == true
             var info = stat()
             guard canLeave, stat(path, &info) == 0 else { return nil }
+            let device = volumeDevice(at: path)
             return Drive(path: path,
                          name: values.volumeName ?? url.lastPathComponent,
                          device: UInt64(UInt32(bitPattern: info.st_dev)),
-                         physicalDisk: physicalDisk(forVolumeAt: path),
+                         physicalDisk: device.flatMap(physicalDisk),
+                         volumeDevice: device,
+                         uuid: values.volumeUUIDString,
                          totalBytes: Int64(values.volumeTotalCapacity ?? 0),
                          freeBytes: Int64(values.volumeAvailableCapacity ?? 0))
         }
@@ -37,31 +40,61 @@ enum Scanner {
         return mountPoint == path
     }
 
-    /// Walks from the volume up to the outermost whole disk, through any APFS container.
-    private static func physicalDisk(forVolumeAt path: String) -> String? {
+    private static func volumeDevice(at path: String) -> String? {
         var info = statfs()
         guard statfs(path, &info) == 0 else { return nil }
         let source = withUnsafeBytes(of: &info.f_mntfromname) {
             String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
         }
-        guard source.hasPrefix("/dev/") else { return nil }
-        var entry = IOServiceGetMatchingService(kIOMainPortDefault,
-                                                IOBSDNameMatching(kIOMainPortDefault, 0, String(source.dropFirst(5))))
+        return source.hasPrefix("/dev/") ? String(source.dropFirst(5)) : nil
+    }
+
+    /// Walks from the volume up to the outermost whole disk, through any APFS container.
+    private static func physicalDisk(of device: String) -> String? {
         var whole: String?
-        while entry != 0 {
-            func property(_ key: String) -> Any? {
-                IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-            }
+        walkUp(from: device) { entry, property in
             if IOObjectConformsTo(entry, "IOMedia") != 0, property("Whole") as? Bool == true,
                let name = property("BSD Name") as? String {
                 whole = name
+            }
+        }
+        return whole
+    }
+
+    /// Everything read from and written to a physical disk since it was plugged in.
+    static func bytesMoved(on disk: String) -> UInt64? {
+        var total: UInt64?
+        walkUp(from: disk) { entry, property in
+            guard total == nil, IOObjectConformsTo(entry, "IOBlockStorageDriver") != 0,
+                  let statistics = property("Statistics") as? [String: Any] else { return }
+            total = ["Bytes (Read)", "Bytes (Write)"].reduce(0) { $0 + ((statistics[$1] as? NSNumber)?.uint64Value ?? 0) }
+        }
+        return total
+    }
+
+    private static func walkUp(from device: String, _ visit: (io_registry_entry_t, (String) -> Any?) -> Void) {
+        var entry = IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, device))
+        while entry != 0 {
+            visit(entry) { key in
+                IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
             }
             var next: io_registry_entry_t = 0
             let result = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &next)
             IOObjectRelease(entry)
             entry = result == KERN_SUCCESS ? next : 0
         }
-        return whole
+    }
+
+    /// Brings back a volume that was unmounted before sleep, if its disk is still plugged in.
+    static func remount(_ drive: Drive) {
+        guard !isMounted(drive.path), let target = drive.uuid ?? drive.volumeDevice else { return }
+        if drive.uuid == nil {
+            // After a wake, a device number can belong to another disk, so check the name too.
+            let output = run("/usr/sbin/diskutil", ["info", "-plist", target]).output
+            let info = try? PropertyListSerialization.propertyList(from: Data(output.utf8), format: nil) as? [String: Any]
+            guard info?["VolumeName"] as? String == drive.name else { return }
+        }
+        _ = run("/usr/sbin/diskutil", ["mount", target])
     }
 
     // MARK: Open files
@@ -75,7 +108,7 @@ enum Scanner {
         return parse(output, drives: drives)
     }
 
-    enum AdminScanError: Error { case cancelled, failed(String) }
+    enum AdminError: Error { case cancelled, failed(String) }
 
     /// The same scan as administrator, which also sees macOS services and other users.
     /// macOS shows its own password window; this app never sees the password.
@@ -83,19 +116,81 @@ enum Scanner {
         // The path travels as an argument and through `quoted form of`, so a drive with a
         // strange name can't turn into a command.
         let command = "LC_ALL=en_US.UTF-8 /usr/sbin/lsof " + lsofArguments.joined(separator: " ") + " "
-        let script = [
+        let output = try runAsAdministrator([
             "on run argv",
             "do shell script \"\(command)\" & quoted form of (item 1 of argv) & \" || true\" "
                 + "with prompt \"Busy Drives wants to check which macOS services are using this drive.\" "
                 + "with administrator privileges without altering line endings",
             "end run",
-        ]
-        let result = run("/usr/bin/osascript", script.flatMap { ["-e", $0] } + [drive.path])
+        ], arguments: [drive.path])
+        return parse(output, drives: [drive])[drive.path] ?? []
+    }
+
+    private static func runAsAdministrator(_ script: [String], arguments: [String]) throws -> String {
+        let result = run("/usr/bin/osascript", script.flatMap { ["-e", $0] } + arguments)
         guard result.status == 0 else {
-            if result.errors.contains("-128") { throw AdminScanError.cancelled }
-            throw AdminScanError.failed(result.errors.trimmingCharacters(in: .whitespacesAndNewlines))
+            if result.errors.contains("-128") { throw AdminError.cancelled }
+            // "12:34: execution error: Something went wrong. (1)" → "Something went wrong."
+            throw AdminError.failed(result.errors.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: #"^\d+:\d+: execution error: | \(-?\d+\)$"#, with: "", options: .regularExpression))
         }
-        return parse(result.output, drives: [drive])[drive.path] ?? []
+        return result.output
+    }
+
+    // MARK: Network sharing
+
+    /// What this Mac shares from each drive, keyed by drive path. Empty while File Sharing is off.
+    static func shares(on drives: [Drive]) -> [String: [NetworkShare]] {
+        guard !drives.isEmpty, isFileSharingOn() else { return [:] }
+        let output = run("/usr/bin/dscl", ["-plist", ".", "-readall", "/SharePoints", "RecordName",
+                                           "dsAttrTypeNative:directory_path", "dsAttrTypeNative:smb_shared",
+                                           "dsAttrTypeNative:smb_guestaccess"]).output
+        let shares = parseShares(output, drives: drives)
+        guard shares.values.joined().contains(where: \.allowsGuests), !isGuestAccessOn() else { return shares }
+        // A share's own guest setting does nothing while guests are turned off for the whole Mac.
+        return shares.mapValues { $0.map { NetworkShare(record: $0.record, path: $0.path, allowsGuests: false) } }
+    }
+
+    private static func isGuestAccessOn() -> Bool {
+        let result = run("/usr/sbin/sysadminctl", ["-smbGuestAccess", "status"])
+        return (result.output + result.errors).localizedCaseInsensitiveContains("guest access enabled")
+    }
+
+    private static func isFileSharingOn() -> Bool {
+        // The service is off unless macOS lists it here as turned on.
+        run("/bin/launchctl", ["print-disabled", "system"]).output.split(separator: "\n").contains {
+            $0.contains("\"com.apple.smbd\"") && ($0.hasSuffix("=> enabled") || $0.hasSuffix("=> false"))
+        }
+    }
+
+    static func parseShares(_ output: String, drives: [Drive]) -> [String: [NetworkShare]] {
+        let list = try? PropertyListSerialization.propertyList(from: Data(output.utf8), format: nil)
+        let records = list as? [[String: Any]] ?? (list as? [String: Any]).map { [$0] } ?? []
+        var result: [String: [NetworkShare]] = [:]
+        for record in records {
+            func value(_ key: String) -> String? { (record[key] as? [String])?.first }
+            guard let name = value("dsAttrTypeStandard:RecordName"), value("dsAttrTypeNative:smb_shared") == "1",
+                  let path = value("dsAttrTypeNative:directory_path").map({ ($0 as NSString).standardizingPath }),
+                  let drive = drives.first(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { continue }
+            result[drive.path, default: []].append(
+                NetworkShare(record: name, path: path, allowsGuests: value("dsAttrTypeNative:smb_guestaccess") == "1"))
+        }
+        return result
+    }
+
+    /// The same as removing the folders from File Sharing in System Settings. Nothing on the drive changes.
+    static func stopSharingAsAdministrator(_ shares: [NetworkShare]) throws {
+        // `Process` rewrites accented letters in arguments, and macOS then can't find the share.
+        // Base64 keeps each name exact, and also means it can't be read as a command.
+        let command = shares.map { share in
+            "/usr/sbin/sharing -r \"$(echo \(Data(share.record.utf8).base64EncodedString()) | /usr/bin/base64 -D)\""
+        }.joined(separator: " && ")
+        _ = try runAsAdministrator([
+            "on run argv",
+            "do shell script (item 1 of argv) with prompt \"Busy Drives wants to stop sharing this drive on your network.\" "
+                + "with administrator privileges",
+            "end run",
+        ], arguments: [command])
     }
 
     static func parse(_ output: String, drives: [Drive]) -> [String: [ProcessUse]] {
