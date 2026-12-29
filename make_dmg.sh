@@ -17,8 +17,8 @@ mkdir -p "$files/.background"
 ditto "$app" "$files/$name.app"
 ln -s /Applications "$files/Applications"
 swiftc Tools/make_dmg_background.swift -o "$work/draw"
-"$work/draw" Tools/paper.webp "$work/background.png" 1
-"$work/draw" Tools/paper.webp "$work/background@2x.png" 2
+"$work/draw" Tools/brushed-metal.webp "$work/background.png" 1
+"$work/draw" Tools/brushed-metal.webp "$work/background@2x.png" 2
 tiffutil -cathidpicheck "$work/background.png" "$work/background@2x.png" -out "$files/.background/background.tiff" 2>/dev/null
 
 if [[ -n "${ARRANGE:-}" ]]; then
@@ -39,8 +39,8 @@ on run {diskName}
       set icon size of options to 128
       set text size of options to 14
       set background picture of options to file ".background:background.tiff"
-      set position of item "Busy Drives.app" to {170, 205}
-      set position of item "Applications" to {490, 205}
+      set position of item "Busy Drives.app" to {170, 195}
+      set position of item "Applications" to {490, 195}
       update without registering applications
       delay 1
       close

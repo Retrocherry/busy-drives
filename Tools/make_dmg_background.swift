@@ -1,7 +1,7 @@
 import AppKit
-// Draws the background of the disk image window: white paper, a warning tape arrow and tape along the bottom.
-// Usage: make_dmg_background <paper texture> <output.png> <scale>
-let size = NSSize(width: 660, height: 420), tapeHeight = 36.0
+// Draws the background of the disk image window: brushed metal, a plain arrow, and warning tape all the way around.
+// Usage: make_dmg_background <metal texture> <output.png> <scale>
+let size = NSSize(width: 660, height: 420), tapeWidth = 22.0
 let scale = Double(CommandLine.arguments[3])!
 let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -11,41 +11,34 @@ let black = NSColor(srgbRed: 0x16 / 255.0, green: 0x16 / 255.0, blue: 0x16 / 255
 let yellow = NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 1)
 let all = NSRect(origin: .zero, size: size)
 
-NSColor.white.setFill(); all.fill()
-let paper = NSImage(contentsOfFile: CommandLine.arguments[1])!, tile = 240.0
+let metal = NSImage(contentsOfFile: CommandLine.arguments[1])!, tile = 400.0
 for x in stride(from: 0, to: size.width, by: tile) {
-    for y in stride(from: size.height - tile, to: -tile, by: -tile) { paper.draw(in: NSRect(x: x, y: y, width: tile, height: tile)) }
+    for y in stride(from: size.height - tile, to: -tile, by: -tile) { metal.draw(in: NSRect(x: x, y: y, width: tile, height: tile)) }
 }
+// Light catching the metal.
+let light = NSColor.white, shade = NSColor.black
+NSGradient(colors: [light.withAlphaComponent(0.5), light.withAlphaComponent(0), shade.withAlphaComponent(0.07), light.withAlphaComponent(0.45)],
+           atLocations: [0, 0.38, 0.66, 1], colorSpace: .sRGB)!.draw(in: all, angle: -28)
 
-/// Fills a shape with yellow and black diagonal stripes.
-func tape(_ shape: NSBezierPath, stripe: Double) {
-    NSGraphicsContext.saveGraphicsState()
-    shape.addClip()
-    let area = shape.bounds
-    yellow.setFill(); area.fill(); black.setFill()
-    for x in stride(from: area.minX - area.height, to: area.maxX, by: stripe * 2) {
-        let band = NSBezierPath()
-        band.move(to: NSPoint(x: x, y: area.minY)); band.line(to: NSPoint(x: x + stripe, y: area.minY))
-        band.line(to: NSPoint(x: x + stripe + area.height, y: area.maxY)); band.line(to: NSPoint(x: x + area.height, y: area.maxY))
-        band.close(); band.fill()
-    }
-    NSGraphicsContext.restoreGraphicsState()
+// The tape: a frame of yellow and black diagonal stripes, with a thin black edge on the inside.
+let inside = NSBezierPath(roundedRect: all.insetBy(dx: tapeWidth, dy: tapeWidth), xRadius: 10, yRadius: 10), stripe = 20.0
+let frame = NSBezierPath(rect: all)
+frame.append(inside); frame.windingRule = .evenOdd
+NSGraphicsContext.saveGraphicsState()
+frame.addClip()
+yellow.setFill(); all.fill(); black.setFill()
+for x in stride(from: -size.height, to: size.width, by: stripe * 2) {
+    let band = NSBezierPath()
+    band.move(to: NSPoint(x: x, y: 0)); band.line(to: NSPoint(x: x + stripe, y: 0))
+    band.line(to: NSPoint(x: x + stripe + size.height, y: size.height)); band.line(to: NSPoint(x: x + size.height, y: size.height))
+    band.close(); band.fill()
 }
-tape(NSBezierPath(rect: NSRect(x: 0, y: 0, width: size.width, height: tapeHeight)), stripe: 23)
+NSGraphicsContext.restoreGraphicsState()
+black.setStroke(); inside.lineWidth = 2; inside.stroke()
 
-// The arrow, level with the middle of the icons.
-let middle = size.height - 205, left = 268.0, right = 392.0, head = 50.0
-let arrow = NSBezierPath()
-arrow.move(to: NSPoint(x: left, y: middle - 15)); arrow.line(to: NSPoint(x: right - head, y: middle - 15))
-arrow.line(to: NSPoint(x: right - head, y: middle - 40)); arrow.line(to: NSPoint(x: right, y: middle))
-arrow.line(to: NSPoint(x: right - head, y: middle + 40)); arrow.line(to: NSPoint(x: right - head, y: middle + 15))
-arrow.line(to: NSPoint(x: left, y: middle + 15)); arrow.close()
-arrow.lineJoinStyle = .round; arrow.lineWidth = 9
-black.setStroke(); arrow.stroke()
-tape(arrow, stripe: 13)
-
-let centered = NSMutableParagraphStyle(); centered.alignment = .center
-NSAttributedString(string: "Drag Busy Drives into Applications", attributes: [
-    .font: NSFont.systemFont(ofSize: 26, weight: .bold), .foregroundColor: black, .paragraphStyle: centered, .kern: -0.4,
-]).draw(in: NSRect(x: 0, y: size.height - 76, width: size.width, height: 40))
+// Apple's own arrow symbol, level with the middle of the icons.
+let look = NSImage.SymbolConfiguration(pointSize: 58, weight: .semibold).applying(.init(paletteColors: [black]))
+let arrow = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)!.withSymbolConfiguration(look)!
+arrow.draw(in: NSRect(x: (size.width - arrow.size.width) / 2, y: size.height - 195 - arrow.size.height / 2,
+                      width: arrow.size.width, height: arrow.size.height))
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
