@@ -48,6 +48,9 @@ final class DriveStore {
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var waitingForRefresh: [CheckedContinuation<Void, Never>] = []
 
+    /// Whether quitting now would cut something short.
+    var isWorking: Bool { !ejecting.isEmpty || !waits.isEmpty || stoppingSharing }
+
     var selectedDrive: Drive? { drives.first { $0.id == selection } }
 
     static var opensOnFailedEject: Bool {

@@ -6,7 +6,7 @@
 
 <p align="center">
   See what's stopping your Mac from ejecting a drive, and fix it.<br>
-  <a href="https://github.com/Retrocherry/busy-drives/releases/latest/download/Busy-Drives.zip"><strong>Download for Mac</strong></a>
+  <a href="https://github.com/Retrocherry/busy-drives/releases/latest/download/Busy-Drives.dmg"><strong>Download for Mac</strong></a>
   · <a href="https://retrocherry.github.io/busy-drives/">Website</a>
 </p>
 
@@ -27,14 +27,14 @@ When macOS won't eject an SSD, hard drive or memory card because something is us
 - **Shows which drives are shared.** If other computers can open a drive over your network, it says so, and you can stop sharing and eject in one step.
 - **Stays out of the way.** With its window closed it sits in the menu bar and just listens for ejects.
 
-It has no account and no tracking, and it never uses the internet.
+It has no account and no tracking. It only goes online to look on GitHub for a newer version, once a day, and you can turn that off in **Preferences**.
 
 ## Install
 
 Needs macOS 14 Sonoma or later, on Apple silicon or Intel.
 
-1. [Download Busy Drives](https://github.com/Retrocherry/busy-drives/releases/latest/download/Busy-Drives.zip) and open the zip.
-2. Drag **Busy Drives** into your **Applications** folder and open it.
+1. [Download Busy Drives](https://github.com/Retrocherry/busy-drives/releases/latest/download/Busy-Drives.dmg) and open it.
+2. In the window that comes up, drag **Busy Drives** into **Applications**, then open it from there.
 3. To have it always watching, click its menu bar icon, choose **Preferences…** and turn on **Start at Login**.
 
 The download is signed and notarized by Apple.
@@ -52,6 +52,7 @@ Both are off until you turn them on in **Preferences**.
 - **Quit is a normal quit.** Force Quit only appears after you've tried Quit or Stop, and it warns you first.
 - **Drives that share one physical disk eject together.** Busy Drives lists them and asks before it does that.
 - **Stopping sharing needs your password.** It's the same as removing the drive from File Sharing in System Settings, so you'd add it again there to share it later. Ejecting on its own doesn't change your sharing settings.
+- **Updates are checked before they're installed.** Busy Drives asks first, and only installs a version signed by the same developer as the copy you have. A copy you built yourself doesn't look for updates.
 - **Network drives aren't shown.** It covers external drives, memory cards and disk images.
 
 ## Build it yourself
@@ -82,6 +83,7 @@ To print the results in Terminal instead of opening the app:
 | `DriveStore.swift` | Keeps the current state, and does the ejecting and quitting |
 | `SleepWatcher.swift` | Holds off sleep for a moment so drives can be ejected first |
 | `HotKey.swift` | The Eject All keyboard shortcut |
+| `Updater.swift` | Finds newer versions on GitHub, checks who signed them and installs them |
 | `Preferences.swift` | The Preferences window and what its switches control |
 | `MainView.swift`, `main.swift` | The window and the menu bar icon |
 

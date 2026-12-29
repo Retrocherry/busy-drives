@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
     private var preferencesWindow: NSWindow?
+    private var updateWindow: NSWindow?
+    private let updater = Updater()
     private lazy var preferences = Preferences(store: store) { [weak self] in self?.ejectAll() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -21,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         store.onEjectedAfterWait = { [weak self] in self?.showWindow(takingFocus: false) }
         store.start()
         _ = preferences // Turns on what was on last time.
+        updater.onFound = { [weak self] in self?.showUpdate(takingFocus: false) }
+        updater.isAppWorking = { [store] in store.isWorking }
+        updater.start()
 
         let event = NSAppleEventManager.shared().currentAppleEvent
         let openedAtLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -64,28 +69,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func openPreferences() {
-        if preferencesWindow == nil {
-            let created = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            created.title = "Preferences"
-            created.isReleasedWhenClosed = false
-            created.delegate = self
-            preferencesWindow = created
-        }
-        if preferencesWindow?.contentViewController == nil {
-            preferencesWindow!.contentViewController = NSHostingController(rootView: PreferencesView(store: store, preferences: preferences))
-            preferencesWindow!.center()
+        preferencesWindow = show(preferencesWindow, titled: "Preferences", PreferencesView(
+            store: store, preferences: preferences, updater: updater, checkForUpdates: { [weak self] in self?.checkForUpdates() }))
+    }
+
+    @objc private func checkForUpdates() {
+        showUpdate()
+        Task { await updater.check(isAutomatic: false) }
+    }
+
+    @objc private func openUpdate() {
+        updater.offer()
+        showUpdate()
+    }
+
+    private func showUpdate(takingFocus: Bool = true) {
+        updateWindow = show(updateWindow, titled: "Software Update", takingFocus: takingFocus, UpdateView(
+            updater: updater, store: store, close: { [weak self] in self?.updateWindow?.close() }))
+    }
+
+    private func show(_ existing: NSWindow?, titled title: String, takingFocus: Bool = true, _ view: some View) -> NSWindow {
+        let shown = existing ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        shown.title = title
+        shown.isReleasedWhenClosed = false
+        shown.delegate = self
+        if shown.contentViewController == nil {
+            shown.contentViewController = NSHostingController(rootView: view)
+            shown.center()
         }
         NSApp.setActivationPolicy(.regular)
-        preferencesWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if takingFocus {
+            shown.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            shown.orderFrontRegardless() // Visible, but typing stays in the app in use.
+        }
+        return shown
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow else { return }
         closing.contentViewController = nil // Stops the repeating scan.
         if closing === window { store.clearEjectedMessage() }
-        let other = closing === window ? preferencesWindow : window
-        if other?.contentViewController == nil { NSApp.setActivationPolicy(.accessory) }
+        let isLast = [window, preferencesWindow, updateWindow].allSatisfy { $0?.contentViewController == nil }
+        if isLast { NSApp.setActivationPolicy(.accessory) }
     }
 
     // MARK: Menu bar
@@ -156,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         menu.addItem(.separator())
         add(to: menu, "Open Busy Drives", #selector(openWindow))
+        if let newer = updater.newer { add(to: menu, "Update to \(newer.version)…", #selector(openUpdate)) }
         add(to: menu, "Preferences…", #selector(openPreferences)).keyEquivalent = ","
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Busy Drives", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -188,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let main = NSMenu()
         let appMenu = NSMenu()
         add(to: appMenu, "About Busy Drives", #selector(showAbout))
+        if Updater.isSupported { add(to: appMenu, "Check for Updates…", #selector(checkForUpdates)) }
         appMenu.addItem(.separator())
         add(to: appMenu, "Preferences…", #selector(openPreferences)).keyEquivalent = ","
         appMenu.addItem(.separator())

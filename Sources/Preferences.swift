@@ -67,6 +67,8 @@ final class Preferences {
 struct PreferencesView: View {
     let store: DriveStore
     let preferences: Preferences
+    let updater: Updater
+    let checkForUpdates: () -> Void
 
     var body: some View {
         Form {
@@ -99,12 +101,19 @@ struct PreferencesView: View {
                 }
                 Text("Eject All and sleep skip the drives you turn on here.").font(.caption).foregroundStyle(.secondary)
             }
+            if Updater.isSupported {
+                Section("Updates") {
+                    toggle("Check for updates automatically", "Looks on GitHub once a day, and asks before installing.",
+                           updater.checksAutomatically, updater.setChecksAutomatically)
+                    Button("Check for Updates…", action: checkForUpdates)
+                }
+            }
             if let problem = preferences.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 560)
+        .frame(width: 460, height: 640)
         .task {
             // Runs only while the window is open.
             while !Task.isCancelled {
