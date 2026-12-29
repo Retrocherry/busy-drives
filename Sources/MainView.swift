@@ -10,10 +10,7 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    if store.drives.count > 1 { ejectAll }
-                    Credit().padding(.bottom, 10)
-                }
+                if store.drives.count > 1 { ejectAll }
             }
         } detail: {
             VStack(spacing: 0) {

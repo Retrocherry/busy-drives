@@ -64,63 +64,47 @@ final class Preferences {
     func checkLogin() { loginStatus = SMAppService.mainApp.status }
 }
 
-enum AppInfo {
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-}
-
-/// "by Gabe Silverstein", with the version.
-struct Credit: View {
-    var body: some View {
-        Text("by [Gabe Silverstein](https://gabesilverstein.com) · v\(AppInfo.version)")
-            .font(.caption).foregroundStyle(.secondary).tint(.secondary)
-    }
-}
-
 struct PreferencesView: View {
     let store: DriveStore
     let preferences: Preferences
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section("General") {
-                    toggle("Start at Login", "Catches failed ejects without you opening the app.",
-                           preferences.loginStatus == .enabled || preferences.loginStatus == .requiresApproval,
-                           preferences.setStartsAtLogin)
-                    if preferences.loginStatus == .requiresApproval {
-                        HStack {
-                            Text("macOS needs you to allow this in Login Items.").foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-                        }
+        Form {
+            Section("General") {
+                toggle("Start at Login", "Catches failed ejects without you opening the app.",
+                       preferences.loginStatus == .enabled || preferences.loginStatus == .requiresApproval,
+                       preferences.setStartsAtLogin)
+                if preferences.loginStatus == .requiresApproval {
+                    HStack {
+                        Text("macOS needs you to allow this in Login Items.").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
                     }
-                    toggle("Open when an eject fails", "Shows what is using the drive, even if you ejected it in Finder.",
-                           preferences.opensOnFailedEject, preferences.setOpensOnFailedEject)
                 }
-                Section("Ejecting") {
-                    toggle("Eject drives before sleep", "Drives that are still plugged in come back when your Mac wakes.",
-                           preferences.ejectsBeforeSleep, preferences.setEjectsBeforeSleep)
-                    toggle("Eject All with ⌃⌥⌘E", "Works in any app.",
-                           preferences.usesHotKey, preferences.setUsesHotKey)
-                }
-                Section("Leave connected") {
-                    if store.drives.isEmpty {
-                        Text("Plug in a drive to choose it here.").foregroundStyle(.secondary)
-                    }
-                    ForEach(store.drives) { drive in
-                        Toggle(drive.name, isOn: Binding { store.isKept(drive) } set: { store.setKept(drive, $0) })
-                    }
-                    Text("Eject All and sleep skip the drives you turn on here.").font(.caption).foregroundStyle(.secondary)
-                }
-                if let problem = preferences.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
+                toggle("Open when an eject fails", "Shows what is using the drive, even if you ejected it in Finder.",
+                       preferences.opensOnFailedEject, preferences.setOpensOnFailedEject)
             }
-            .formStyle(.grouped)
-            Divider()
-            Credit().padding(12)
+            Section("Ejecting") {
+                toggle("Eject drives before sleep", "Drives that are still plugged in come back when your Mac wakes.",
+                       preferences.ejectsBeforeSleep, preferences.setEjectsBeforeSleep)
+                toggle("Eject All with ⌃⌥⌘E", "Works in any app.",
+                       preferences.usesHotKey, preferences.setUsesHotKey)
+            }
+            Section("Leave connected") {
+                if store.drives.isEmpty {
+                    Text("Plug in a drive to choose it here.").foregroundStyle(.secondary)
+                }
+                ForEach(store.drives) { drive in
+                    Toggle(drive.name, isOn: Binding { store.isKept(drive) } set: { store.setKept(drive, $0) })
+                }
+                Text("Eject All and sleep skip the drives you turn on here.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let problem = preferences.problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
         }
-        .frame(width: 460, height: 600)
+        .formStyle(.grouped)
+        .frame(width: 460, height: 560)
         .task {
             // Runs only while the window is open.
             while !Task.isCancelled {

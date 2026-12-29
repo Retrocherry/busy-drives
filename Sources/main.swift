@@ -174,10 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         showWindow()
     }
 
+    @objc private func showAbout() {
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        let credit = NSMutableAttributedString(string: "by Gabe Silverstein", attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.labelColor, .paragraphStyle: centered,
+        ])
+        credit.addAttribute(.link, value: "https://gabesilverstein.com", range: (credit.string as NSString).range(of: "Gabe Silverstein"))
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credit])
+    }
+
     private func installMainMenu() {
         let main = NSMenu()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Busy Drives", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        add(to: appMenu, "About Busy Drives", #selector(showAbout))
         appMenu.addItem(.separator())
         add(to: appMenu, "Preferences…", #selector(openPreferences)).keyEquivalent = ","
         appMenu.addItem(.separator())
