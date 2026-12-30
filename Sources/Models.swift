@@ -64,6 +64,8 @@ struct Blocker: Identifiable, Sendable {
     let mainExecutable: String?
     var processes: [ProcessUse]
     var blockedLastEject = false
+    /// True for services that have files open on most drives and let go when a drive is ejected.
+    var letsGoOnEject = false
 
     var files: [OpenFile] {
         var seen = Set<String>()

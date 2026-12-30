@@ -8,7 +8,7 @@ enum BlockerBuilder {
     private static func knownService(_ command: String) -> (name: String, explanation: String)? {
         switch command {
         case "mds", "mds_stores", "mdworker", "mdworker_shared", "mdbulkimport", "mdsync":
-            ("Spotlight", "macOS is indexing this drive for search. It usually finishes by itself. To stop it for good, add the drive under Search Privacy in System Settings › Spotlight.")
+            ("Spotlight", "Your Mac's search has files open on this drive. It usually finishes by itself. To stop it for good, add the drive under Search Privacy in System Settings › Spotlight.")
         case "backupd", "backupd-helper":
             ("Time Machine", "A backup is using this drive. Choose Skip This Backup from the Time Machine menu, or wait for it to finish.")
         case "quicklookd", "QuickLookUIService", "QuickLookSatellite", "ThumbnailsAgent",
@@ -60,12 +60,14 @@ enum BlockerBuilder {
     private static func describe(_ use: ProcessUse) -> Blocker {
         let command = (use.executable as NSString?)?.lastPathComponent ?? use.command
         let service = knownService(command)
+        let letsGoOnEject = ["Spotlight", "macOS file tracking"].contains(service?.name)
 
         if use.user != NSUserName() {
             return Blocker(id: "system:\(service?.name ?? command)", kind: command == "smbd" ? .fileSharing : .system, name: service?.name ?? command,
                            explanation: service?.explanation
                                ?? "A background process run by “\(use.user)”. It may let go if you wait a moment and try again.",
-                           iconPath: nil, mainPID: use.pid, mainExecutable: use.executable, processes: [use])
+                           iconPath: nil, mainPID: use.pid, mainExecutable: use.executable, processes: [use],
+                           letsGoOnEject: letsGoOnEject)
         }
 
         let owner = ProcessLookup.owningApp(of: use.pid)

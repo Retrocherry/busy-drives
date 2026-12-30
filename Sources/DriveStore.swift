@@ -10,6 +10,8 @@ final class DriveStore {
         var isFailedEject = false
         /// The blocker the message names, so the message can go away when it does.
         var blocker: String?
+        /// True until something is found that explains it.
+        var isUnexplained = false
     }
 
     private(set) var drives: [Drive] = []
@@ -74,7 +76,20 @@ final class DriveStore {
 
     // MARK: Scanning
 
+    /// What is in the way of ejecting this drive.
     func blockers(on drive: Drive) -> [Blocker] {
+        let suspect = problems[drive.id]?.blocker
+        let suspectsHarmless = systemBlockers[drive.id]?.contains { $0.letsGoOnEject && $0.id == suspect } == true
+        return blockers(on: drive, suspectingHarmless: suspectsHarmless)
+    }
+
+    /// Services the last check found that have files open but aren't in the way.
+    func harmlessServices(on drive: Drive) -> [Blocker] {
+        let inTheWay = Set(blockers(on: drive).map(\.id))
+        return (systemBlockers[drive.id] ?? []).filter { $0.letsGoOnEject && !inTheWay.contains($0.id) }
+    }
+
+    private func blockers(on drive: Drive, suspectingHarmless: Bool) -> [Blocker] {
         var result = (userBlockers[drive.id] ?? []) + (systemBlockers[drive.id] ?? [])
         if let named = namedBlocker[drive.id] {
             if let index = result.firstIndex(where: { blocker in
@@ -91,7 +106,10 @@ final class DriveStore {
                 result.insert(blocker, at: 0)
             }
         }
-        return result
+        // Spotlight has files open on most drives and lets go when asked. Suspect it only when
+        // macOS named it, or when a check made after a failed eject found nothing else.
+        let suspects = result.filter { !$0.letsGoOnEject || $0.blockedLastEject }
+        return suspects.isEmpty && suspectingHarmless ? result : suspects
     }
 
     /// Returns once a scan that started after this call has finished.
@@ -156,6 +174,10 @@ final class DriveStore {
             let uses = try await Task.detached { try Scanner.openFilesAsAdministrator(on: drive) }.value
             systemBlockers[drive.id] = BlockerBuilder.blockers(from: uses.filter { $0.user != NSUserName() })
             systemCheckedAt[drive.id] = Date()
+            // The message said to run this check, so say what it found.
+            if problems[drive.id]?.isUnexplained == true {
+                problems[drive.id] = failure(for: drive, error: nil, justChecked: true)
+            }
         } catch Scanner.AdminError.cancelled {
             // The person closed the password window.
         } catch {
@@ -291,19 +313,27 @@ final class DriveStore {
         justEjected = []
     }
 
-    private func failure(for drive: Drive, error: EjectError?) -> Problem {
+    private func failure(for drive: Drive, error: EjectError?, justChecked: Bool = false) -> Problem {
         let title = "“\(drive.name)” didn't eject"
-        if let first = blockers(on: drive).first {
+        if let first = blockers(on: drive, suspectingHarmless: justChecked).first {
+            if first.letsGoOnEject, !first.blockedLastEject {
+                return Problem(title: title, message: "\(first.name) may be in the way, because nothing else was found. Wait a few seconds and try again.",
+                               isFailedEject: true, blocker: first.id, isUnexplained: true)
+            }
             let message = first.kind == .fileSharing
                 ? "Another computer is using this drive over your network."
                 : "\(first.name) is still using this drive."
             return Problem(title: title, message: message, isFailedEject: true, blocker: first.id)
         }
         if let error, !error.isBusy { return Problem(title: title, message: error.message, isFailedEject: true) }
-        if shares[drive.id] != nil {
-            return Problem(title: title, message: "macOS says this drive is busy, but none of your own apps have files open on it. It's shared on your network, so another computer may be using it. You can stop sharing it below.", isFailedEject: true)
+        if justChecked {
+            return Problem(title: title, message: "macOS says this drive is busy, but nothing was found using it. Wait a few seconds and try again.",
+                           isFailedEject: true, isUnexplained: true)
         }
-        return Problem(title: title, message: "macOS says this drive is busy, but none of your own apps have files open on it. Check macOS services below, or wait a few seconds and try again.", isFailedEject: true)
+        if shares[drive.id] != nil {
+            return Problem(title: title, message: "macOS says this drive is busy, but none of your own apps have files open on it. It's shared on your network, so another computer may be using it. You can stop sharing it below.", isFailedEject: true, isUnexplained: true)
+        }
+        return Problem(title: title, message: "macOS says this drive is busy, but none of your own apps have files open on it. Check macOS services below, or wait a few seconds and try again.", isFailedEject: true, isUnexplained: true)
     }
 
     // MARK: Leaving drives out of Eject All

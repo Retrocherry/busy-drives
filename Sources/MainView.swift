@@ -266,7 +266,9 @@ private struct DriveDetail: View {
         } label: {
             Text("macOS services")
             if let date = store.systemCheckedAt[drive.id] {
-                Text("Checked at \(date.formatted(date: .omitted, time: .shortened)).")
+                let harmless = store.harmlessServices(on: drive).map(\.name)
+                Text("Checked at \(date.formatted(date: .omitted, time: .shortened))."
+                     + (harmless.isEmpty ? "" : " \(harmless.formatted(.list(type: .and))) \(harmless.count == 1 ? "has" : "have") files open here, but should let go when you eject."))
             } else {
                 Text("Spotlight, Time Machine and others. Checking needs your password.")
             }
