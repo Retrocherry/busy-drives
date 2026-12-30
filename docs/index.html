@@ -53,8 +53,6 @@
     .lead { font-size: clamp(1.2rem, 1rem + .8vw, 1.5rem); line-height: 1.38; color: var(--soft); max-width: 31em; margin: 1.3rem auto 0; }
     .get { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .9rem 1.75rem; margin-top: 1.9rem; }
     .fine { font-size: .8125rem; color: var(--soft); margin-top: 1.1rem; }
-    .fine + .fine { margin-top: .3rem; }
-    .fine a { text-decoration: underline; text-underline-offset: .15em; color: inherit; }
     .shot { width: min(940px, 100%); margin: clamp(2.5rem, 5vw, 4rem) auto 0; filter: drop-shadow(0 0 1px rgb(0 0 0 / .4)) drop-shadow(0 30px 50px rgb(0 0 0 / .22)); }
 
     .say { padding-block: clamp(5.5rem, 13vw, 10rem); font-size: clamp(1.75rem, 1rem + 3.2vw, 3.25rem); font-weight: 600; line-height: 1.14; letter-spacing: -.025em; }
@@ -118,7 +116,7 @@
       .tile.flip .art { order: -1; }
       .steps, .care .rules { grid-template-columns: repeat(3, 1fr); }
     }
-    @media (max-width: 480px) { .bar .hide { display: none; } }
+    @media (max-width: 480px) { .bar .hide { display: none; } footer .by { flex-basis: 100%; } }
     /* Pieces settle into place as they scroll in, for people who haven't asked for less motion. */
     @supports (animation-timeline: view()) {
       @media (prefers-reduced-motion: no-preference) {
@@ -149,7 +147,6 @@
         <a href="https://github.com/Retrocherry/busy-drives">See the code on GitHub</a>
       </div>
       <p class="fine">Free. For macOS 14 Sonoma or later, on Apple silicon and Intel.</p>
-      <p class="fine">Back up your drives first. <a href="#disclaimer">You use Busy Drives at your own risk.</a></p>
       <picture>
         <source srcset="images/window-dark.webp" media="(prefers-color-scheme: dark)">
         <img class="shot" src="images/window-light.webp" width="1640" height="1320" fetchpriority="high" alt="Busy Drives showing a drive called Travel SSD that didn't eject, because QuickTime Player has two video files open on it.">
@@ -233,7 +230,7 @@
     <section class="care wrap" id="disclaimer">
       <div>
         <h2>Protect your files.</h2>
-        <p style="margin-top:.75rem">Ejecting a drive, quitting an app or stopping a program while files are being copied or saved can lose or damage data.</p>
+        <p style="margin-top:.75rem">Any drive can lose data if it's ejected, or an app is closed, while files are still being copied or saved. A few good habits help prevent that.</p>
       </div>
       <div class="rules">
         <p>Keep a backup of anything you can't afford to lose.</p>
@@ -253,6 +250,7 @@
   <footer>
     <div class="wrap">
       <span class="by">Made by <a href="https://gabesilverstein.com">Gabe Silverstein</a></span>
+      <a href="#disclaimer">Disclaimer</a>
       <a href="https://github.com/Retrocherry/busy-drives">GitHub</a>
       <a href="https://github.com/Retrocherry/busy-drives/blob/main/LICENSE">MIT License</a>
     </div>

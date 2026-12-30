@@ -91,7 +91,7 @@ If Busy Drives shows an unhelpful name for something, [open an issue](https://gi
 
 ## Protect your files
 
-Ejecting a drive, quitting an app or stopping a program while files are being copied or saved can lose or damage data. Keep a backup of anything you can't afford to lose, let copies finish first, and use Force Quit only as a last resort.
+Any drive can lose data if it's ejected, or an app is closed, while files are still being copied or saved. A few good habits help prevent that. Keep a backup of anything you can't afford to lose, let copies finish first, and use Force Quit only as a last resort.
 
 **Disclaimer:** Busy Drives is free software, provided “as is”, without warranty of any kind. You use it at your own risk. To the extent the law allows, Gabe Silverstein is not responsible for lost or damaged data, drives or files, or for any other loss that comes from using it.
 
