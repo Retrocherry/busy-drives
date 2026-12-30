@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var preferencesWindow: NSWindow?
     private var updateWindow: NSWindow?
     private let updater = Updater()
+    /// Counts changes to the menu bar icon, so that an old message doesn't clear a newer one.
+    private var menuBarChanges = 0
     private lazy var preferences = Preferences(store: store) { [weak self] in self?.ejectAll() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -119,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// Shows the usual icon, or a short message beside a different one.
     private func showInMenuBar(_ message: String?, symbol: String = "externaldrive.badge.questionmark") {
+        menuBarChanges += 1
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Busy Drives")
         statusItem.button?.title = message ?? ""
         statusItem.button?.imagePosition = message == nil ? .imageOnly : .imageLeading
@@ -144,8 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func flash(_ message: String, symbol: String) async {
         showInMenuBar(message, symbol: symbol)
+        let change = menuBarChanges
         try? await Task.sleep(for: .seconds(6))
-        showInMenuBar(nil)
+        if change == menuBarChanges { showInMenuBar(nil) }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

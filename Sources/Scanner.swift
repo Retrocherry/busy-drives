@@ -10,6 +10,7 @@ enum Scanner {
                                       .volumeIsRemovableKey, .volumeUUIDStringKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey]
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys,
                                                          options: [.skipHiddenVolumes]) ?? []
+        let names = urls.map { (try? $0.resourceValues(forKeys: [.volumeNameKey]))?.volumeName }
         return urls.compactMap { url -> Drive? in
             let path = url.path
             guard path != "/", let values = try? url.resourceValues(forKeys: Set(keys)),
@@ -19,8 +20,11 @@ enum Scanner {
             var info = stat()
             guard canLeave, stat(path, &info) == 0 else { return nil }
             let device = volumeDevice(at: path)
+            let folder = url.lastPathComponent, name = values.volumeName ?? folder
             return Drive(path: path,
-                         name: values.volumeName ?? url.lastPathComponent,
+                         // macOS numbers the folders of drives with the same name, which tells them apart.
+                         name: names.filter { $0 == name }.count > 1 ? folder : name,
+                         volumeName: name,
                          device: UInt64(UInt32(bitPattern: info.st_dev)),
                          physicalDisk: device.flatMap(physicalDisk),
                          volumeDevice: device,
@@ -92,7 +96,7 @@ enum Scanner {
             // After a wake, a device number can belong to another disk, so check the name too.
             let output = run("/usr/sbin/diskutil", ["info", "-plist", target]).output
             let info = try? PropertyListSerialization.propertyList(from: Data(output.utf8), format: nil) as? [String: Any]
-            guard info?["VolumeName"] as? String == drive.name else { return }
+            guard info?["VolumeName"] as? String == drive.volumeName else { return }
         }
         _ = run("/usr/sbin/diskutil", ["mount", target])
     }
@@ -213,12 +217,14 @@ enum Scanner {
             case "n":
                 let drive = drives.first { $0.device == device }
                     ?? drives.first { value == $0.path || value.hasPrefix($0.path + "/") }
-                guard let drive, pid > 0, pid != getpid() else { continue }
+                guard let drive, pid > 0 else { continue }
                 let kind: OpenFile.Kind = switch descriptor {
                 case "cwd", "rtd": .workingFolder
                 case "txt", "mem": .loaded
                 default: access == "w" || access == "u" ? .writing : .open
                 }
+                // This app only gets in the way when it was opened from the drive, such as from its own disk image.
+                if pid == getpid(), kind != .loaded { continue }
                 let file = OpenFile(path: value, kind: kind)
                 if let index = result[drive.path]?.lastIndex(where: { $0.pid == pid }) {
                     result[drive.path]![index].files.append(file)

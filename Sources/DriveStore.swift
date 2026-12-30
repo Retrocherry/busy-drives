@@ -44,7 +44,7 @@ final class DriveStore {
     @ObservationIgnored private var waiter: Task<Void, Never>?
     @ObservationIgnored private var messageTimer: Task<Void, Never>?
     @ObservationIgnored private var justEjected: Set<String> = []
-    @ObservationIgnored private var unmountedForSleep: [Drive] = []
+    @ObservationIgnored private var unmountForSleepTask: Task<[Drive], Never>?
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var waitingForRefresh: [CheckedContinuation<Void, Never>] = []
 
@@ -126,6 +126,7 @@ final class DriveStore {
         systemCheckedAt = systemCheckedAt.filter { ids.contains($0.key) }
         namedBlocker = namedBlocker.filter { id, named in
             guard ids.contains(id) else { return false }
+            if named.processes[0].pid == getpid() { return true }
             // This user's own processes show up in the scan, so if one isn't there it has let go.
             if named.processes[0].user == NSUserName() {
                 return scanned.values.joined().contains { b in b.processes.contains { $0.pid == named.processes[0].pid } }
@@ -391,17 +392,23 @@ final class DriveStore {
         let ids = leaving.map(\.id)
         ejecting.formUnion(ids)
         defer { ejecting.subtract(ids) }
-        unmountedForSleep = await withTaskGroup(of: Drive?.self) { group in
-            for drive in leaving {
-                group.addTask { await Self.unmount(drive.path, andEject: false) == nil ? drive : nil }
+        let task = Task {
+            await withTaskGroup(of: Drive?.self) { group in
+                for drive in leaving {
+                    group.addTask { await Self.unmount(drive.path, andEject: false) == nil ? drive : nil }
+                }
+                return await group.reduce(into: [Drive]()) { if let drive = $1 { $0.append(drive) } }
             }
-            return await group.reduce(into: []) { if let drive = $1 { $0.append(drive) } }
         }
+        unmountForSleepTask = task
+        _ = await task.value
     }
 
     func remountAfterSleep() async {
-        let returning = unmountedForSleep
-        unmountedForSleep = []
+        guard let task = unmountForSleepTask else { return }
+        unmountForSleepTask = nil
+        // A slow one may still have been leaving when the Mac fell asleep.
+        let returning = await task.value
         guard !returning.isEmpty else { return }
         try? await Task.sleep(for: .seconds(3)) // USB drives take a moment to reappear.
         await Task.detached { returning.forEach(Scanner.remount) }.value
@@ -415,7 +422,9 @@ final class DriveStore {
         following.insert(path)
         defer { following.remove(path) }
 
-        for wait in [2.0, 2.0, 4.0] {
+        // macOS gives every open app 10 seconds to agree to an eject, so a drive that nothing
+        // is using can take that long to leave.
+        for wait in [2.0, 2.0, 4.0, 3.0] {
             try? await Task.sleep(for: .seconds(wait))
             guard Scanner.isMounted(path) else { return }
             await refresh()
@@ -432,6 +441,7 @@ final class DriveStore {
 
     func quit(_ blocker: Blocker) async {
         guard ProcessLookup.isRunning(blocker.mainPID, executable: blocker.mainExecutable) else { return await refresh() }
+        if blocker.mainPID == getpid() { return NSApp.terminate(nil) }
         if blocker.kind == .app, let app = NSRunningApplication(processIdentifier: blocker.mainPID) {
             app.terminate() // Same as choosing Quit, so the app can still ask about unsaved work.
         } else {

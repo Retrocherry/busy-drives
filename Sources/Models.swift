@@ -4,7 +4,10 @@ import Foundation
 struct Drive: Identifiable, Hashable, Sendable {
     var id: String { path }
     let path: String
+    /// What to call it on screen. Two drives called "Untitled" become "Untitled" and "Untitled 1".
     let name: String
+    /// The name saved on the drive itself.
+    let volumeName: String
     let device: UInt64
     /// The whole physical disk this volume lives on, e.g. "disk6".
     let physicalDisk: String?
@@ -15,7 +18,7 @@ struct Drive: Identifiable, Hashable, Sendable {
     let freeBytes: Int64
 
     /// Recognizes the drive when it is plugged in again.
-    var key: String { uuid ?? "name:\(name)" }
+    var key: String { uuid ?? "name:\(volumeName)" }
 }
 
 /// A folder this Mac shares with other computers through File Sharing.

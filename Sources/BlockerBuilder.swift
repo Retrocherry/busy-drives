@@ -111,6 +111,8 @@ enum BlockerBuilder {
         return Blocker(id: "app:\(path)", kind: isFinder ? .finder : .app, name: name,
                        explanation: isFinder
                            ? "Finder may still be copying, previewing or emptying the Trash. Let it finish. If nothing is happening, hold Option, right-click Finder in the Dock and choose Relaunch."
+                           : pid == getpid()
+                           ? "You opened Busy Drives from this drive. Quit it, drag it into your Applications folder, and open it from there."
                            : "Close what it has open from this drive, or quit it.",
                        iconPath: path, mainPID: pid, mainExecutable: ProcessLookup.executablePath(pid), processes: [use])
     }
