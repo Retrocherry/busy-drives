@@ -54,7 +54,7 @@ final class Preferences {
         do {
             if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            problem = "Start at Login couldn't be changed. \(error.localizedDescription)"
+            problem = "Start at login couldn't be changed. \(error.localizedDescription)"
         }
         checkLogin()
         if loginStatus == .requiresApproval { problem = nil } // The window says what to do instead.
@@ -73,7 +73,7 @@ struct PreferencesView: View {
     var body: some View {
         Form {
             Section("General") {
-                toggle("Start at Login", "Catches failed ejects without you opening the app.",
+                toggle("Start at login", "Catches failed ejects without you opening the app.",
                        preferences.loginStatus == .enabled || preferences.loginStatus == .requiresApproval,
                        preferences.setStartsAtLogin)
                 if preferences.loginStatus == .requiresApproval {
@@ -92,14 +92,18 @@ struct PreferencesView: View {
                 toggle("Eject All with ⌃⌥⌘E", "Works in any app.",
                        preferences.usesHotKey, preferences.setUsesHotKey)
             }
-            Section("Leave connected") {
+            Section {
                 if store.drives.isEmpty {
                     Text("Plug in a drive to choose it here.").foregroundStyle(.secondary)
                 }
                 ForEach(store.drives) { drive in
                     Toggle(drive.name, isOn: Binding { store.isKept(drive) } set: { store.setKept(drive, $0) })
                 }
-                Text("Eject All and sleep skip the drives you turn on here.").font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Stay Connected")
+            } footer: {
+                Text("Eject All and sleep skip the drives you turn on here.")
+                    .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             if Updater.isSupported {
                 Section("Updates") {

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IOKit
+import os
 
 enum Scanner {
     // MARK: Drives
@@ -71,7 +72,7 @@ enum Scanner {
         walkUp(from: disk) { entry, property in
             guard total == nil, IOObjectConformsTo(entry, "IOBlockStorageDriver") != 0,
                   let statistics = property("Statistics") as? [String: Any] else { return }
-            total = ["Bytes (Read)", "Bytes (Write)"].reduce(0) { $0 + ((statistics[$1] as? NSNumber)?.uint64Value ?? 0) }
+            total = ["Bytes (Read)", "Bytes (Write)"].reduce(0) { $0 &+ ((statistics[$1] as? NSNumber)?.uint64Value ?? 0) }
         }
         return total
     }
@@ -105,11 +106,13 @@ enum Scanner {
 
     private static let lsofArguments = ["-w", "-n", "-P", "-F", "pcLfatDn", "--"]
 
-    /// Everything this user's own processes have open, keyed by drive path.
-    static func openFiles(on drives: [Drive]) -> [String: [ProcessUse]] {
+    /// Everything this user's own processes have open, keyed by drive path. Nil when a drive has stopped answering.
+    static func openFiles(on drives: [Drive]) -> [String: [ProcessUse]]? {
         guard !drives.isEmpty else { return [:] }
-        let output = run("/usr/sbin/lsof", lsofArguments + drives.map(\.path)).output
-        return parse(output, drives: drives)
+        // One stuck scan is enough; more would only pile up behind it.
+        if stuckTool.withLockUnchecked({ $0?.isRunning }) == true { return nil }
+        let result = run("/usr/sbin/lsof", lsofArguments + drives.map(\.path), limit: 20)
+        return result.status == tookTooLong ? nil : parse(result.output, drives: drives)
     }
 
     enum AdminError: Error { case cancelled, failed(String) }
@@ -131,7 +134,7 @@ enum Scanner {
     }
 
     private static func runAsAdministrator(_ script: [String], arguments: [String]) throws -> String {
-        let result = run("/usr/bin/osascript", script.flatMap { ["-e", $0] } + arguments)
+        let result = run("/usr/bin/osascript", script.flatMap { ["-e", $0] } + arguments, limit: nil) // Someone may be typing.
         guard result.status == 0 else {
             if result.errors.contains("-128") { throw AdminError.cancelled }
             // "12:34: execution error: Something went wrong. (1)" → "Something went wrong."
@@ -238,7 +241,13 @@ enum Scanner {
         return result
     }
 
-    private static func run(_ tool: String, _ arguments: [String]) -> (output: String, errors: String, status: Int32) {
+    private static let tookTooLong: Int32 = -2
+    /// The last tool that had to be stopped. Even that can fail while a drive isn't answering.
+    private static let stuckTool = OSAllocatedUnfairLock<Process?>(uncheckedState: nil)
+
+    /// Runs a tool and gives up after `limit` seconds, so that a failing drive can't freeze the app.
+    private static func run(_ tool: String, _ arguments: [String],
+                            limit: Double? = 30) -> (output: String, errors: String, status: Int32) {
         let process = Process(), out = Pipe(), err = Pipe()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
@@ -249,11 +258,15 @@ enum Scanner {
         process.standardInput = FileHandle.nullDevice
         do { try process.run() } catch { return ("", error.localizedDescription, -1) }
         // Drain both pipes at once so a full one can't stall the tool.
-        var errorData = Data()
+        var data = Data(), errorData = Data()
         let group = DispatchGroup()
+        DispatchQueue.global().async(group: group) { data = out.fileHandleForReading.readDataToEndOfFile() }
         DispatchQueue.global().async(group: group) { errorData = err.fileHandleForReading.readDataToEndOfFile() }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
+        guard group.wait(timeout: limit.map { .now() + $0 } ?? .distantFuture) == .success else {
+            kill(process.processIdentifier, SIGKILL)
+            stuckTool.withLockUnchecked { $0 = process }
+            return ("", "\(tool) took too long.", tookTooLong)
+        }
         process.waitUntilExit()
         return (String(decoding: data, as: UTF8.self), String(decoding: errorData, as: UTF8.self),
                 process.terminationStatus)

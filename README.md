@@ -35,7 +35,7 @@ Needs macOS 14 Sonoma or later, on Apple silicon or Intel.
 
 1. [Download Busy Drives](https://github.com/Retrocherry/busy-drives/releases/latest/download/Busy-Drives.dmg) and open it.
 2. In the window that comes up, drag **Busy Drives** into **Applications**, then open it from there.
-3. To have it always watching, click its menu bar icon, choose **Preferences…** and turn on **Start at Login**.
+3. To have it always watching, click its menu bar icon, choose **Preferences…** and turn on **Start at login**.
 
 The download is signed and notarized by Apple.
 

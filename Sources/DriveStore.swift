@@ -109,11 +109,13 @@ final class DriveStore {
     }
 
     private func scan() async {
-        let (found, scanned, shared) = await Task.detached(priority: .userInitiated) {
+        let (found, newBlockers, shared) = await Task.detached(priority: .userInitiated) {
             let drives = Scanner.drives()
-            return (drives, Scanner.openFiles(on: drives).mapValues(BlockerBuilder.blockers), Scanner.shares(on: drives))
+            return (drives, Scanner.openFiles(on: drives)?.mapValues(BlockerBuilder.blockers), Scanner.shares(on: drives))
         }.value
 
+        // While a drive isn't answering, the last thing known is better than "nothing is using it".
+        let scanned = newBlockers ?? userBlockers
         shares = shared
         drives = found
         userBlockers = scanned
@@ -274,10 +276,8 @@ final class DriveStore {
     }
 
     private func announce(_ ejected: [Drive]) {
-        let names = ejected.map(\.name).formatted(.list(type: .and))
-        let message = ejected.count == 1 ? "\(names) is ejected. You can unplug it."
-                                         : "\(names) are ejected. You can unplug them."
-        ejectedMessage = message
+        let names = ejected.map { "“\($0.name)”" }.formatted(.list(type: .and))
+        ejectedMessage = "\(names) \(ejected.count == 1 ? "was" : "were") ejected."
         justEjected = Set(ejected.map(\.id))
         messageTimer = Task {
             try? await Task.sleep(for: .seconds(10))

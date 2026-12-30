@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         showInMenuBar(nil)
         let menu = NSMenu()
         menu.delegate = self
+        menu.autoenablesItems = false // Lines without an action are dimmed below.
         statusItem.menu = menu
         installMainMenu()
 
@@ -160,15 +161,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
+    /// Changes only the lines that differ. Refilling the whole menu while it is open leaves a gap at the bottom.
     private func fill(_ menu: NSMenu) {
-        menu.removeAllItems()
+        let wanted = menuItems()
+        for old in menu.items where !wanted.contains(where: { $0.identifier == old.identifier }) { menu.removeItem(old) }
+        for (index, new) in wanted.enumerated() {
+            if index < menu.items.count, menu.items[index].identifier == new.identifier {
+                let old = menu.items[index]
+                if old.title != new.title { old.title = new.title }
+                if old.action != new.action { old.action = new.action }
+                if old.isEnabled != new.isEnabled { old.isEnabled = new.isEnabled }
+                if old.keyEquivalent != new.keyEquivalent {
+                    old.keyEquivalent = new.keyEquivalent
+                    old.keyEquivalentModifierMask = new.keyEquivalentModifierMask
+                }
+                if #available(macOS 14.4, *), old.subtitle != new.subtitle { old.subtitle = new.subtitle }
+            } else {
+                if let moved = menu.items.first(where: { $0.identifier == new.identifier }) { menu.removeItem(moved) }
+                menu.insertItem(new, at: index)
+            }
+        }
+    }
+
+    /// Every line the menu should have now, each with its own identifier.
+    private func menuItems() -> [NSMenuItem] {
+        let menu = NSMenu()
         if store.drives.isEmpty {
             menu.addItem(withTitle: store.hasScanned ? "No drives to eject" : "Checking drives…", action: nil, keyEquivalent: "")
+                .identifier = .init("empty")
         }
         for drive in store.drives {
             let item = NSMenuItem(title: drive.name, action: #selector(openDrive), keyEquivalent: "")
             item.target = self
             item.representedObject = drive.id
+            item.identifier = .init("drive " + drive.id)
             let icon = NSWorkspace.shared.icon(forFile: drive.path)
             icon.size = NSSize(width: 24, height: 24)
             item.image = icon
@@ -191,6 +217,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add(to: menu, "Preferences…", #selector(openPreferences)).keyEquivalent = ","
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Busy Drives", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let items = menu.items
+        menu.removeAllItems() // So that they can go in the real menu.
+        for (index, item) in items.enumerated() {
+            item.isEnabled = item.action != nil
+            // Lines above the bottom section come and go, so a separator is known by its distance from the end.
+            if item.isSeparatorItem { item.identifier = .init("separator \(items.count - index)") }
+            if item.identifier == nil { item.identifier = .init(item.title) }
+        }
+        return items
     }
 
     @discardableResult
@@ -238,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 /// `BusyDrives --scan` prints what the app would show, without opening it.
 func printScan() {
     let drives = Scanner.drives()
-    let uses = Scanner.openFiles(on: drives), shares = Scanner.shares(on: drives)
+    let uses = Scanner.openFiles(on: drives) ?? [:], shares = Scanner.shares(on: drives)
     for drive in drives {
         let blockers = BlockerBuilder.blockers(from: uses[drive.path] ?? [])
         print("\(drive.name) [\(drive.physicalDisk ?? "?")]: \(Wording.status(blockers, isShared: shares[drive.path] != nil))")

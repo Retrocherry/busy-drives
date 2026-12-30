@@ -2,42 +2,65 @@ import SwiftUI
 
 struct MainView: View {
     @Bindable var store: DriveStore
+    /// An eject that would take other volumes on the same disk along, so it needs a yes first.
+    @State private var asking: Request?
+
+    private struct Request {
+        let drive: Drive
+        let waitsUntilFinished: Bool
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(store.drives, selection: $store.selection) { drive in
-                DriveRow(store: store, drive: drive)
+            ScrollViewReader { sidebar in
+                List(selection: $store.selection) {
+                    section("Drives", store.drivesForEjectAll)
+                    section("Stay Connected", store.drives.filter(store.staysConnected))
+                }
+                .listStyle(.sidebar)
+                .onChange(of: store.selection) { _, selected in
+                    if let selected { sidebar.scrollTo(selected) }
+                }
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if store.drives.count > 1 { ejectAll }
-            }
         } detail: {
-            VStack(spacing: 0) {
-                if let message = store.ejectedMessage {
-                    Label(message, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24).padding(.vertical, 12)
-                        .background(.green.opacity(0.1))
-                }
-                Group {
-                    if let drive = store.selectedDrive {
-                        DriveDetail(store: store, drive: drive).id(drive.id)
-                    } else if !store.drives.isEmpty {
-                        ContentUnavailableView("Choose a drive", systemImage: "externaldrive",
-                                               description: Text("Pick one on the left to see what is using it."))
-                    } else if store.hasScanned {
-                        ContentUnavailableView("No drives to eject", systemImage: "externaldrive",
-                                               description: Text("Plug in a drive or memory card and it will show up here."))
-                    } else {
-                        ProgressView()
+            Group {
+                if let drive = store.selectedDrive {
+                    DriveDetail(store: store, drive: drive, eject: { request(drive, waitsUntilFinished: $0) }).id(drive.id)
+                } else if let message = store.ejectedMessage {
+                    ContentUnavailableView {
+                        Label {
+                            Text("Safe to Unplug")
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .green)
+                        }
+                    } description: {
+                        Text(message)
                     }
+                } else if !store.drives.isEmpty {
+                    ContentUnavailableView("Choose a Drive", systemImage: "externaldrive",
+                                           description: Text("Pick one in the sidebar to see what is using it."))
+                } else if store.hasScanned {
+                    ContentUnavailableView("No Drives", systemImage: "externaldrive",
+                                           description: Text("Plug in a drive or memory card and it will show up here."))
+                } else {
+                    ProgressView()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity) // Keeps the green bar at the top.
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .toolbar {
+            if store.drives.count > 1 {
+                ToolbarItem(placement: .primaryAction) { ejectAll }
             }
         }
         .frame(minWidth: 700, minHeight: 440)
+        .confirmationDialog("Eject the whole disk?", isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } },
+                            presenting: asking) { request in
+            Button(request.waitsUntilFinished ? "Eject Whole Disk When Finished" : "Eject Whole Disk") { eject(request) }
+        } message: { request in
+            Text("This is all one physical disk, so these will be ejected too: \(store.companions(of: request.drive).map(\.name).formatted(.list(type: .and))).")
+        }
         .task {
             // Runs only while the window is open.
             while !Task.isCancelled {
@@ -48,57 +71,83 @@ struct MainView: View {
     }
 
     private var ejectAll: some View {
-        let kept = store.drives.filter(store.staysConnected).map(\.name)
-        return VStack(spacing: 0) {
-            Divider()
-            VStack(spacing: 6) {
-                Button {
-                    Task { await store.eject(store.drivesForEjectAll) }
-                } label: {
-                    Label(store.ejecting.isEmpty ? "Eject All" : "Ejecting…", systemImage: "eject.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .controlSize(.large)
-                .disabled(!store.ejecting.isEmpty || store.drivesForEjectAll.isEmpty)
-                if !kept.isEmpty {
-                    Text("Leaves \(kept.formatted(.list(type: .and))) connected")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .lineLimit(2).help(kept.joined(separator: "\n"))
+        let staying = store.drives.filter(store.staysConnected).map(\.name)
+        return Button {
+            Task { await store.eject(store.drivesForEjectAll) }
+        } label: {
+            Label(store.ejecting.isEmpty ? "Eject All" : "Ejecting…", systemImage: "eject.fill").labelStyle(.titleAndIcon)
+        }
+        .disabled(!store.ejecting.isEmpty || store.drivesForEjectAll.isEmpty)
+        .help(staying.isEmpty ? "Eject every drive" : "Eject every drive except \(staying.formatted(.list(type: .and)))")
+    }
+
+    @ViewBuilder private func section(_ title: String, _ drives: [Drive]) -> some View {
+        if !drives.isEmpty {
+            Section(title) {
+                ForEach(drives) { drive in
+                    DriveRow(store: store, drive: drive) { request(drive, waitsUntilFinished: false) }
                 }
             }
-            .padding(12)
         }
+    }
+
+    private func request(_ drive: Drive, waitsUntilFinished: Bool) {
+        let request = Request(drive: drive, waitsUntilFinished: waitsUntilFinished)
+        if store.companions(of: drive).isEmpty { eject(request) } else { asking = request }
+    }
+
+    private func eject(_ request: Request) {
+        if request.waitsUntilFinished { return store.ejectWhenFinished(request.drive) }
+        Task {
+            // Show what is in the way, even if the eject button in the sidebar was used.
+            if await !store.eject([request.drive]), store.drives.contains(request.drive) { store.selection = request.drive.id }
+        }
+    }
+}
+
+/// How a drive is doing, in one symbol and a few words.
+private struct StatusLabel: View {
+    let store: DriveStore
+    let drive: Drive
+    /// The sidebar leaves this out, so that drives needing attention stand out there.
+    var marksReady = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if store.isWaiting(drive) {
+                Image(systemName: "hourglass")
+            } else if !store.blockers(on: drive).isEmpty || store.problems[drive.id] != nil {
+                Image(systemName: "exclamationmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .orange)
+            } else if marksReady, !store.ejecting.contains(drive.id) {
+                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .green)
+            }
+            Text(store.ejecting.contains(drive.id) ? "Ejecting…" : Wording.status(of: drive, in: store)).lineLimit(1)
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
     }
 }
 
 private struct DriveRow: View {
     let store: DriveStore
     let drive: Drive
-
-    private var isEjecting: Bool { store.ejecting.contains(drive.id) }
-    private var isInTheWay: Bool { !store.blockers(on: drive).isEmpty || store.problems[drive.id] != nil }
+    let eject: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: drive.path))
-                .resizable().frame(width: 28, height: 28)
+                .resizable().frame(width: 28, height: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(drive.name).lineLimit(1).truncationMode(.middle)
-                Text(isEjecting ? "Ejecting…" : Wording.status(of: drive, in: store))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                StatusLabel(store: store, drive: drive).font(.caption)
             }
             Spacer(minLength: 0)
-            if store.staysConnected(drive) {
-                Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
-                    .help("Eject All leaves this drive connected").accessibilityLabel("Stays connected")
-            }
-            if isEjecting {
+            if store.ejecting.contains(drive.id) {
                 ProgressView().controlSize(.small)
-            } else if store.isWaiting(drive) {
-                Image(systemName: "hourglass").foregroundStyle(.secondary).accessibilityLabel("Waiting to eject")
-            } else if isInTheWay {
-                Image(systemName: "exclamationmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .orange)
-                    .accessibilityLabel("Needs attention")
+            } else {
+                Button("Eject \(drive.name)", systemImage: "eject.fill", action: eject)
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .help("Eject “\(drive.name)”")
             }
         }
         .padding(.vertical, 4)
@@ -109,132 +158,134 @@ private struct DriveRow: View {
 private struct DriveDetail: View {
     let store: DriveStore
     let drive: Drive
-    @State private var confirmingCompanions = false
-    @State private var waitsUntilFinished = false
+    /// True to wait until nothing is using the drive.
+    let eject: (Bool) -> Void
 
     private var blockers: [Blocker] { store.blockers(on: drive) }
     private var isEjecting: Bool { store.ejecting.contains(drive.id) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header.padding(24)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if store.isWaiting(drive) {
-                        HStack(spacing: 14) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Waiting to eject").fontWeight(.semibold)
-                                Text("Keep it plugged in. It will eject once nothing has used it for \(Int(DriveStore.quietSeconds)) seconds, and this window will tell you.")
-                                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                            Button("Stop Waiting") { store.stopWaiting(drive) }
-                        }
-                        .padding(14)
-                        .background(.blue.opacity(0.1), in: .rect(cornerRadius: 8))
-                    }
-                    if let problem = store.problems[drive.id] {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(problem.title).fontWeight(.semibold)
-                            Text(problem.message).foregroundStyle(.secondary)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(.orange.opacity(0.13), in: .rect(cornerRadius: 8))
-                    }
-                    if blockers.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Nothing of yours is using this drive").font(.headline)
-                            Text("None of your apps have a file or folder open on it, so it should eject. If it won't, a macOS service is probably using it.")
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        ForEach(blockers) { blocker in
-                            BlockerRow(store: store, drive: drive, blocker: blocker)
-                            if blocker.id != blockers.last?.id { Divider() }
-                        }
-                    }
-                    if let shares = store.shares[drive.id] {
-                        Divider()
-                        SharingRow(store: store, drive: drive, shares: shares)
-                    }
-                    Divider()
-                    Toggle("Leave this drive connected when I use Eject All",
-                           isOn: Binding { store.isKept(drive) } set: { store.setKept(drive, $0) })
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Form {
+            if let message = store.ejectedMessage {
+                Section { Notice(symbol: "checkmark.circle.fill", color: .green, title: "Safe to unplug", message: message) }
             }
-            Divider()
-            systemCheck.padding(.horizontal, 24).padding(.vertical, 12)
+            Section {
+                header
+                if drive.totalBytes > 0 { capacity }
+            }
+            if store.isWaiting(drive) {
+                Section {
+                    HStack {
+                        Notice(symbol: "hourglass", color: .blue, title: "Waiting to eject",
+                               message: "Keep it plugged in. It will eject once nothing has used it for \(Int(DriveStore.quietSeconds)) seconds, and this window will tell you.")
+                        Button("Stop Waiting") { store.stopWaiting(drive) }
+                    }
+                }
+            }
+            if let problem = store.problems[drive.id] {
+                Section { Notice(symbol: "exclamationmark.triangle.fill", color: .orange, title: problem.title, message: problem.message) }
+            }
+            Section("In Use By") {
+                if blockers.isEmpty { Text("None of your apps").foregroundStyle(.secondary) }
+                ForEach(blockers) { BlockerRow(store: store, drive: drive, blocker: $0) }
+                if !store.isWaiting(drive), !blockers.isEmpty || store.problems[drive.id]?.isFailedEject == true {
+                    LabeledContent {
+                        Button("Eject When Finished") { eject(true) }.disabled(isEjecting)
+                    } label: {
+                        Text("Still copying or exporting?")
+                        Text("Busy Drives can wait, then eject the drive once nothing is using it.")
+                    }
+                }
+                systemCheck
+            }
+            Section("Network Sharing") {
+                if let shares = store.shares[drive.id] {
+                    SharingRow(store: store, drive: drive, shares: shares)
+                } else {
+                    Text("Not shared").foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Toggle(isOn: Binding { store.isKept(drive) } set: { store.setKept(drive, $0) }) {
+                    Text("Stay connected")
+                    Text("Eject All skips this drive.")
+                }
+            }
         }
-        .confirmationDialog("Eject the whole disk?", isPresented: $confirmingCompanions) {
-            Button(waitsUntilFinished ? "Eject Whole Disk When Finished" : "Eject Whole Disk") { eject() }
-        } message: {
-            Text("This is all one physical disk, so these will be ejected too: \(store.companions(of: drive).map(\.name).formatted(.list(type: .and))).")
-        }
+        .formStyle(.grouped)
     }
 
     private var header: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: drive.path))
-                .resizable().frame(width: 56, height: 56)
+                .resizable().frame(width: 56, height: 56).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(drive.name).font(.title2.weight(.semibold)).lineLimit(2)
-                Text("\(Wording.size(drive.freeBytes)) free of \(Wording.size(drive.totalBytes))")
-                    .foregroundStyle(.secondary)
-                Label(store.shares[drive.id] == nil ? "Not shared on your network" : "Shared on your network",
-                      systemImage: "network")
-                    .foregroundStyle(store.shares[drive.id] == nil ? .secondary : .primary)
+                StatusLabel(store: store, drive: drive, marksReady: true)
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 8) {
-                Button { ask(waiting: false) } label: {
-                    Label(isEjecting ? "Ejecting…" : "Eject", systemImage: "eject.fill")
-                }
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
-                if !store.isWaiting(drive), !blockers.isEmpty || store.problems[drive.id]?.isFailedEject == true {
-                    Button("Eject When Finished") { ask(waiting: true) }
-                        .help("Waits until nothing is using the drive, then ejects it")
-                }
+            Spacer(minLength: 12)
+            Button { eject(false) } label: {
+                Label(isEjecting ? "Ejecting…" : "Eject", systemImage: "eject.fill")
             }
+            .controlSize(.large).buttonStyle(.borderedProminent)
             .disabled(isEjecting)
         }
+        .padding(.vertical, 4)
     }
 
-    private func ask(waiting: Bool) {
-        waitsUntilFinished = waiting
-        if store.companions(of: drive).isEmpty { eject() } else { confirmingCompanions = true }
-    }
-
-    private func eject() {
-        if waitsUntilFinished {
-            store.ejectWhenFinished(drive)
-        } else {
-            Task { await store.eject([drive]) }
+    private var capacity: some View {
+        let used = max(0, drive.totalBytes - drive.freeBytes)
+        return VStack(spacing: 6) {
+            ProgressView(value: min(1, Double(used) / Double(drive.totalBytes)))
+            HStack {
+                Text("\(Wording.size(used)) used")
+                Spacer()
+                Text("\(Wording.size(drive.freeBytes)) available")
+            }
+            .font(.callout).foregroundStyle(.secondary)
         }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 
     private var systemCheck: some View {
-        HStack {
-            Group {
-                if let date = store.systemCheckedAt[drive.id] {
-                    Text("macOS services checked at \(date.formatted(date: .omitted, time: .shortened)).")
-                } else {
-                    Text("macOS services such as Spotlight and Time Machine are only visible with your password.")
+        LabeledContent {
+            HStack {
+                if store.checkingSystem { ProgressView().controlSize(.small) }
+                Button(store.systemCheckedAt[drive.id] == nil ? "Check…" : "Check Again…") {
+                    Task { await store.checkSystemProcesses(on: drive) }
                 }
+                .disabled(store.checkingSystem)
             }
-            .font(.callout).foregroundStyle(.secondary)
-            Spacer()
-            if store.checkingSystem { ProgressView().controlSize(.small) }
-            Button(store.systemCheckedAt[drive.id] == nil ? "Check macOS Services…" : "Check Again…") {
-                Task { await store.checkSystemProcesses(on: drive) }
+        } label: {
+            Text("macOS services")
+            if let date = store.systemCheckedAt[drive.id] {
+                Text("Checked at \(date.formatted(date: .omitted, time: .shortened)).")
+            } else {
+                Text("Spotlight, Time Machine and others. Checking needs your password.")
             }
-            .disabled(store.checkingSystem)
         }
+    }
+}
+
+/// A short message with a colored symbol.
+private struct Notice: View {
+    let symbol: String
+    let color: Color
+    let title: String
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol).font(.title2).foregroundStyle(color).frame(width: 28).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).fontWeight(.semibold)
+                Text(message).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -256,10 +307,10 @@ private struct SharingRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: "network").font(.system(size: 24)).foregroundStyle(.secondary).frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Shared on your network").font(.headline)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "network").font(.system(size: 22)).foregroundStyle(.secondary).frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Shared on your network").fontWeight(.semibold)
                 Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
@@ -299,10 +350,10 @@ private struct BlockerRow: View {
     private let fileLimit = 100
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            icon.frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(blocker.name).font(.headline)
+        HStack(alignment: .top, spacing: 12) {
+            icon.frame(width: 32, height: 32).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(blocker.name).fontWeight(.semibold)
                 if blocker.blockedLastEject {
                     Text("Blocked the last eject").font(.callout.weight(.medium)).foregroundStyle(.orange)
                 }
@@ -333,7 +384,7 @@ private struct BlockerRow: View {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable()
         } else {
             Image(systemName: blocker.kind == .fileSharing ? "network" : blocker.kind == .system ? "gearshape.fill" : "terminal.fill")
-                .font(.system(size: 24)).foregroundStyle(.secondary)
+                .font(.system(size: 22)).foregroundStyle(.secondary)
         }
     }
 
@@ -394,7 +445,7 @@ private struct BlockerRow: View {
 enum Wording {
     @MainActor static func status(of drive: Drive, in store: DriveStore) -> String {
         let blockers = store.blockers(on: drive)
-        if store.isWaiting(drive) { return blockers.isEmpty ? "Waiting to eject" : "Waiting · \(status(blockers, isShared: false))" }
+        if store.isWaiting(drive) { return blockers.isEmpty ? "Waiting to eject" : "Waiting, \(status(blockers, isShared: false).lowercasedFirst)" }
         // It isn't "ready" if it has just refused to leave, even when nothing seems to be using it.
         if blockers.isEmpty, store.problems[drive.id]?.isFailedEject == true { return "Didn't eject" }
         return status(blockers, isShared: store.shares[drive.id] != nil)
@@ -404,9 +455,9 @@ enum Wording {
         let use = switch blockers.count {
         case 0: "Ready to eject"
         case 1: "Used by \(blockers[0].name)"
-        default: "Used by \(blockers[0].name) and \(blockers.count - 1) more"
+        default: "Used by \(blockers.count) \(blockers.allSatisfy { [.app, .finder, .shell].contains($0.kind) } ? "apps" : "programs")"
         }
-        return isShared ? "Shared · \(use)" : use
+        return isShared ? "Shared, \(use.lowercasedFirst)" : use
     }
 
     static func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
@@ -432,6 +483,10 @@ enum Wording {
         let place = file.path == drive.path || folder == drive.path
             ? "Top level of the drive"
             : String(folder.dropFirst(base.count)).replacingOccurrences(of: "/", with: " › ")
-        return file.kind == .writing ? "Open for writing · \(place)" : place
+        return file.kind == .writing ? "\(place) (open for writing)" : place
     }
+}
+
+private extension String {
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
