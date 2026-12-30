@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/icon-taped.webp" width="128" alt="">
+  <img src="docs/images/app-icon.webp" width="128" alt="">
 </p>
 
 <h1 align="center">Busy Drives</h1>
@@ -88,6 +88,12 @@ To print the results in Terminal instead of opening the app:
 | `MainView.swift`, `main.swift` | The window and the menu bar icon |
 
 If Busy Drives shows an unhelpful name for something, [open an issue](https://github.com/Retrocherry/busy-drives/issues) with the name it showed. Most of those are a one-line addition to `BlockerBuilder.swift`.
+
+## Protect your files
+
+Ejecting a drive, quitting an app or stopping a program while files are being copied or saved can lose or damage data. Keep a backup of anything you can't afford to lose, let copies finish first, and use Force Quit only as a last resort.
+
+**Disclaimer:** Busy Drives is free software, provided “as is”, without warranty of any kind. You use it at your own risk. To the extent the law allows, Gabe Silverstein is not responsible for lost or damaged data, drives or files, or for any other loss that comes from using it.
 
 ## License
 

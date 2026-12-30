@@ -18,9 +18,15 @@ struct MainView: View {
                     section("Stay Connected", store.drives.filter(store.staysConnected))
                 }
                 .listStyle(.sidebar)
+                .onAppear {
+                    if let selected = store.selection { sidebar.scrollTo(selected) }
+                }
                 .onChange(of: store.selection) { _, selected in
                     if let selected { sidebar.scrollTo(selected) }
                 }
+                // Start a fresh list when drives come, go or change section. Changing the rows of the old one
+                // makes AppKit warn about a reentrant table update, which it says will become a crash.
+                .id(store.drives.map { $0.id + (store.staysConnected($0) ? " stays" : "") })
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
         } detail: {
